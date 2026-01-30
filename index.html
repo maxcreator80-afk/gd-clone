@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GD Clone — One‑File</title>
+  <style>
+    :root {
+      --bg: #0b0f1a;
+      --fg: #dbe7ff;
+      --accent: #7cff9b;
+      --danger: #ff6b6b;
+      --tile: #1d2433;
+      --shadow: rgba(0,0,0,.35);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: radial-gradient(circle at 20% 20%, #1b2740, var(--bg));
+      color: var(--fg); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      display: grid; place-items: center; height: 100vh; overflow: hidden;
+    }
+    #wrap { width: min(960px, 94vw); }
+    header { display:flex; align-items:center; justify-content: space-between; margin-bottom: 10px; }
+    .title { font-weight: 700; letter-spacing: .5px; }
+    .meta { font-size: 12px; opacity:.8; }
+
+    canvas { width: 100%; height: auto; background: #0a0d16; border-radius: 16px; box-shadow: 0 20px 60px var(--shadow); }
+
+    .panel {
+      display:flex; gap:10px; flex-wrap: wrap; align-items:center; margin-top: 10px;
+      padding: 10px 12px; background: rgba(13,18,30,.7); border:1px solid #1b2740; border-radius: 12px;
+    }
+    button {
+      background: var(--accent); color:#0b0f1a; border:none; font-weight:700; padding: 10px 14px; border-radius: 10px; cursor:pointer;
+    }
+    button.secondary { background: #2a385a; color: var(--fg); }
+    .stat { font-size: 12px; opacity:.85; margin-right: 8px; }
+    .kbd { background:#1d2433; padding:2px 6px; border-radius:6px; border:1px solid #2f3b58; }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <header>
+      <div class="title">Geometry Dash — One‑File Clone</div>
+      <div class="meta">Jump with <span class="kbd">Space</span> or <span class="kbd">↑</span> · Tap/Click to jump</div>
+    </header>
+    <canvas id="game" width="960" height="360"></canvas>
+    <div class="panel">
+      <button id="start">Start / Restart</button>
+      <button class="secondary" id="mute">Toggle Sound</button>
+      <span class="stat" id="score">Score: 0</span>
+      <span class="stat" id="best">Best: 0</span>
+      <span class="stat" id="speed">Speed: 6.0</span>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('start');
+    const muteBtn = document.getElementById('mute');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const speedEl = document.getElementById('speed');
+
+    const W = canvas.width, H = canvas.height;
+    const groundY = H - 60;
+    const gravity = 0.9;
+    let speed = 6;
+
+    const player = {
+      x: 160, y: groundY - 40, w: 36, h: 36, vy: 0, onGround: true,
+      rot: 0
+    };
+
+    let obstacles = [];
+    let particles = [];
+    let running = false;
+    let score = 0;
+    let best = parseInt(localStorage.getItem('gd_best') || '0', 10);
+    bestEl.textContent = `Best: ${best}`;
+
+    let muted = false;
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function beep(freq=440, dur=0.06, vol=0.2){
+      if(muted) return;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.frequency.value = freq;
+      o.type = 'square';
+      g.gain.value = vol;
+      o.connect(g).connect(audioCtx.destination);
+      o.start();
+      o.stop(audioCtx.currentTime + dur);
+    }
+
+    function reset(){
+      obstacles = [];
+      particles = [];
+      score = 0;
+      speed = 6;
+      player.y = groundY - player.h;
+      player.vy = 0;
+      player.onGround = true;
+      player.rot = 0;
+      spawnInitial();
+      updateUI();
+    }
+
+    function spawnInitial(){
+      for(let i=0;i<5;i++) spawnObstacle(W + i*220);
+    }
+
+    function spawnObstacle(x){
+      const h = 24 + Math.random()*36;
+      obstacles.push({ x, w: 36, h, y: groundY - h });
+    }
+
+    function jump(){
+      if(!running) return;
+      if(player.onGround){
+        player.vy = -15;
+        player.onGround = false;
+        beep(660, 0.05, 0.12);
+      }
+    }
+
+    function updateUI(){
+      scoreEl.textContent = `Score: ${score}`;
+      bestEl.textContent = `Best: ${best}`;
+      speedEl.textContent = `Speed: ${speed.toFixed(1)}`;
+    }
+
+    function rectsCollide(a,b){
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function explode(){
+      for(let i=0;i<20;i++) particles.push({
+        x: player.x+player.w/2, y: player.y+player.h/2,
+        vx: (Math.random()-0.5)*6, vy: (Math.random()-0.7)*6,
+        life: 40
+      });
+      beep(160, 0.12, 0.2);
+    }
+
+    function update(){
+      if(!running) return;
+
+      // speed ramp
+      speed += 0.0008;
+
+      // player physics
+      player.vy += gravity;
+      player.y += player.vy;
+      if(player.y >= groundY - player.h){
+        player.y = groundY - player.h;
+        player.vy = 0;
+        player.onGround = true;
+      }
+      player.rot += (player.onGround ? 0.02 : 0.18);
+
+      // obstacles
+      for(const o of obstacles){ o.x -= speed; }
+      if(obstacles[0].x + obstacles[0].w < 0){
+        obstacles.shift();
+        spawnObstacle(W + Math.random()*180);
+      }
+
+      // particles
+      particles.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += 0.2; p.life--; });
+      particles = particles.filter(p => p.life > 0);
+
+      // scoring
+      score += 1;
+      if(score > best){ best = score; localStorage.setItem('gd_best', best); }
+
+      // collision
+      const hit = obstacles.some(o => rectsCollide(player, o));
+      if(hit){
+        running = false;
+        explode();
+      }
+      updateUI();
+    }
+
+    function draw(){
+      // background
+      ctx.clearRect(0,0,W,H);
+      ctx.fillStyle = '#0a0d16';
+      ctx.fillRect(0,0,W,H);
+
+      // stars
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      for(let i=0;i<50;i++) ctx.fillRect((i*97 + score*0.2)%W, (i*53)%H, 2, 2);
+
+      // ground
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0, groundY, W, 60);
+      ctx.fillStyle = '#1f2937';
+      for(let i=0;i<W;i+=40) ctx.fillRect((i - (score%40)), groundY+10, 24, 6);
+
+      // obstacles
+      ctx.fillStyle = '#ff6b6b';
+      obstacles.forEach(o => {
+        ctx.fillRect(o.x, o.y, o.w, o.h);
+        ctx.fillStyle = '#ff8f8f';
+        ctx.fillRect(o.x, o.y, o.w, 6);
+        ctx.fillStyle = '#ff6b6b';
+      });
+
+      // player
+      ctx.save();
+      ctx.translate(player.x + player.w/2, player.y + player.h/2);
+      ctx.rotate(player.rot);
+      ctx.fillStyle = '#7cff9b';
+      ctx.fillRect(-player.w/2, -player.h/2, player.w, player.h);
+      ctx.fillStyle = '#b6ffcc';
+      ctx.fillRect(-player.w/2, -player.h/2, player.w, 6);
+      ctx.restore();
+
+      // particles
+      ctx.fillStyle = '#7cff9b';
+      particles.forEach(p => ctx.fillRect(p.x, p.y, 3, 3));
+
+      if(!running){
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(0,0,W,H);
+        ctx.fillStyle = '#dbe7ff';
+        ctx.font = '28px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('Click / Space to Start', W/2, H/2 - 10);
+        ctx.font = '16px system-ui';
+        ctx.fillText('Simple one‑file GD‑style runner', W/2, H/2 + 20);
+      }
+    }
+
+    function loop(){
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    window.addEventListener('keydown', (e)=>{
+      if(['Space','ArrowUp'].includes(e.code)) { e.preventDefault(); if(!running){ running = true; beep(440,0.06,0.15);} jump(); }
+    });
+    canvas.addEventListener('mousedown', ()=>{ if(!running){ running = true; beep(440,0.06,0.15);} jump(); });
+    canvas.addEventListener('touchstart', (e)=>{ e.preventDefault(); if(!running){ running = true; beep(440,0.06,0.15);} jump(); });
+
+    startBtn.addEventListener('click', ()=>{ running = true; reset(); beep(440,0.06,0.15);} );
+    muteBtn.addEventListener('click', ()=>{ muted = !muted; muteBtn.textContent = muted ? 'Sound: OFF' : 'Toggle Sound'; });
+
+    reset();
+    loop();
+  })();
+  </script>
+</body>
+</html>
